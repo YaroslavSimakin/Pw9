@@ -1,0 +1,397 @@
+Разберём выполнение Практической работы №10 «Оформление документации на программные средства с использованием инструментальных средств» пошагово. Решение разбито на две части: создание и документирование ASP.NET Core Web API (с интеграцией Scalar) и настройку сайта документации на MkDocs.
+
+Часть 1. Создание проекта API и документирование (пункты 5.1 – 5.3)
+
+
+1. Создание проекта (п. 5.1.1)
+
+1. Откройте Visual Studio и выберите шаблон Веб-API ASP.NET Core (ASP.NET Core Web API).
+2. Назовите проект, например, TaskManagerApi.
+3. На этапе дополнительной информации:
+	• Снимите галочку с «Настроить для HTTPS» (Configure for HTTPS).
+	• Установите галочку «Включить поддержку OpenAPI» (Enable OpenAPI support).
+	• Установите галочку «Использовать контроллеры» (Use controllers) — это упростит добавление атрибутов и XML-документации.
+
+2. Включение XML-документации (п. 5.2.2)
+
+1. В Обозревателе решений нажмите правой кнопкой мыши на проект \(\rightarrow \) Свойства (Properties).
+2. Перейдите в раздел Сборка \(\rightarrow \) Выходные данные (Build \(\rightarrow \) Output).
+3. Поставьте галочку напротив Файл документации (Documentation file) — Visual Studio автоматически сгенерирует путь к XML-файлу.
+
+3. Установка пакета Scalar (п. 5.3.1)
+
+Откройте консоль диспетчера пакетов (или NuGet) и установите библиотеку для визуализации OpenAPI через Scalar:
+bash
+dotnet add package Scalar.AspNetCore
+Используйте код с осторожностью.
+
+4. Модели данных с XML-комментариями (п. 5.1.2, 5.2.1)
+
+Создайте папку Models и добавьте в неё файл TodoItem.cs:
+csharp
+using System.ComponentModel.DataAnnotations;
+
+namespace TaskManagerApi.Models;
+
+/// <summary>
+/// Статус выполнения задачи.
+/// </summary>
+public enum TaskStatusEnum
+{
+    /// <summary>Новая задача.</summary>
+    New,
+    /// <summary>Задача в работе.</summary>
+    InProgress,
+    /// <summary>Задача завершена.</summary>
+    Completed
+}
+
+/// <summary>
+/// Модель задачи в трекере.
+/// </summary>
+public class TodoItem
+{
+    /// <summary>
+    /// Уникальный идентификатор задачи.
+    /// </summary>
+    /// <example>1</example>
+    public int Id { get; set; }
+
+    /// <summary>
+    /// Краткое название задачи.
+    /// </summary>
+    /// <example>Подготовить отчет по практике</example>
+    [Required]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Подробное описание задачи.
+    /// </summary>
+    /// <example>Оформить документацию в Scalar и MkDocs</example>
+    public string? Description { get; set; }
+
+    /// <summary>
+    /// Крайний срок выполнения задачи.
+    /// </summary>
+    /// <example>2026-12-20T18:00:00</example>
+    public DateTime DueDate { get; set; }
+
+    /// <summary>
+    /// Текущий статус задачи.
+    /// </summary>
+    public TaskStatusEnum Status { get; set; } = TaskStatusEnum.New;
+}
+Используйте код с осторожностью.
+
+5. Контроллер с эндпоинтами и OpenAPI-описаниями (п. 5.1.2 – 5.1.4, 5.3.2)
+
+В папке Controllers создайте TasksController.cs. В нём реализованы все требуемые методы, эндпоинт /health, поиск по диапазону дат и статусы ответов (200 Ok, 201 Created, 400 Bad Request, 404 Not Found):
+csharp
+using Microsoft.AspNetCore.Mvc;
+using TaskManagerApi.Models;
+
+namespace TaskManagerApi.Controllers;
+
+/// <summary>
+/// Контроллер для управления списком задач.
+/// </summary>
+[ApiController]
+[Route("api/[controller]")]
+[Produces("application/json")]
+public class TasksController : ControllerBase
+{
+    // Имитация базы данных в памяти
+    private static readonly List<TodoItem> _tasks = new()
+    {
+        new TodoItem 
+        { 
+            Id = 1, 
+            Title = "Изучить Scalar", 
+            Description = "Подключить Scalar к ASP.NET Core", 
+            DueDate = DateTime.Now.AddDays(2), 
+            Status = TaskStatusEnum.InProgress 
+        }
+    };
+
+    /// <summary>
+    /// Проверка работоспособности сервиса (Health Check).
+    /// </summary>
+    /// <returns>Статус состояния API.</returns>
+    [HttpGet("/health")]
+    [EndpointSummary("Проверка состояния API")]
+    [EndpointDescription("Возвращает статус Healthy, если сервер работает корректно.")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public IActionResult CheckHealth()
+    {
+        return Ok(new { status = "Healthy", timestamp = DateTime.UtcNow });
+    }
+
+    /// <summary>
+    /// Получить список всех задач.
+    /// </summary>
+    /// <returns>Коллекция всех задач.</returns>
+    [HttpGet]
+    [EndpointSummary("Получение всех задач")]
+    [ProducesResponseType(typeof(IEnumerable<TodoItem>), StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<TodoItem>> GetAll()
+    {
+        return Ok(_tasks);
+    }
+
+    /// <summary>
+    /// Получить задачу по её идентификатору.
+    /// </summary>
+    /// <param name="id">Идентификатор задачи.</param>
+    /// <returns>Найденная задача.</returns>
+    [HttpGet("{id:int}")]
+    [EndpointSummary("Получение задачи по ID")]
+    [ProducesResponseType(typeof(TodoItem), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<TodoItem> GetById(int id)
+    {
+        var task = _tasks.FirstOrDefault(t => t.Id == id);
+        if (task is null)
+            return NotFound($"Задача с ID {id} не найдена.");
+
+        return Ok(task);
+    }
+
+    /// <summary>
+    /// Поиск задач, срок которых попадает в заданный интервал дат.
+    /// </summary>
+    /// <param name="startDate">Начальная дата диапазона.</param>
+    /// <param name="endDate">Конечная дата диапазона.</param>
+    /// <returns>Список задач в указанном промежутке.</returns>
+    [HttpGet("search")]
+    [EndpointSummary("Поиск задач по диапазону дат")]
+    [ProducesResponseType(typeof(IEnumerable<TodoItem>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<IEnumerable<TodoItem>> SearchByDateRange([FromQuery] DateTime startDate, [FromQuery] DateTime endDate)
+    {
+        if (startDate > endDate)
+            return BadRequest("Начальная дата не может быть больше конечной.");
+
+        var result = _tasks.Where(t => t.DueDate >= startDate && t.DueDate <= endDate).ToList();
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Добавить новую задачу.
+    /// </summary>
+    /// <param name="newTask">Данные новой задачи.</param>
+    /// <returns>Созданная задача.</returns>
+    [HttpPost]
+    [EndpointSummary("Создание новой задачи")]
+    [ProducesResponseType(typeof(TodoItem), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<TodoItem> Create([FromBody] TodoItem newTask)
+    {
+        if (string.IsNullOrWhiteSpace(newTask.Title))
+            return BadRequest("Название задачи не может быть пустым.");
+
+        newTask.Id = _tasks.Count > 0 ? _tasks.Max(t => t.Id) + 1 : 1;
+        _tasks.Add(newTask);
+
+        return CreatedAtAction(nameof(GetById), new { id = newTask.Id }, newTask);
+    }
+
+    /// <summary>
+    /// Удалить задачу по идентификатору.
+    /// </summary>
+    /// <param name="id">Идентификатор удаляемой задачи.</param>
+    [HttpDelete("{id:int}")]
+    [EndpointSummary("Удаление задачи")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public IActionResult Delete(int id)
+    {
+        var task = _tasks.FirstOrDefault(t => t.Id == id);
+        if (task is null)
+            return NotFound($"Задача с ID {id} не найдена.");
+
+        _tasks.Remove(task);
+        return Ok($"Задача {id} успешно удалена.");
+    }
+}
+Используйте код с осторожностью.
+
+6. Настройка Program.cs для подключения Scalar (п. 5.3.1, 5.3.3)
+
+Отредактируйте Program.cs:
+csharp
+using Scalar.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddControllers();
+builder.Services.AddOpenApi();
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference(options =>
+    {
+        options.DocumentTitle = "Task Manager API Documentation";
+        options.ApiVersion = "v1.0";
+        options.Description = "API для управления задачами и контроля сроков их выполнения.";
+    });
+}
+
+app.MapControllers();
+
+app.Run();
+Используйте код с осторожностью.
+Запустите проект (F5) и откройте в браузере http://localhost:<ваш_порт>/scalar/v1 — убедитесь, что отображается интерактивная документация.
+
+Часть 2. Документация проекта на MkDocs (пункты 5.4 – 5.5)
+
+
+1. Установка и инициализация (п. 5.4.1 – 5.4.3)
+
+Откройте терминал (PowerShell) в корневой папке вашего проекта и выполните команды:
+powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install mkdocs-material
+mkdocs new .
+Используйте код с осторожностью.
+
+2. Конфигурация mkdocs.yml (п. 5.4.4, 5.5.1)
+
+Замените содержимое файла mkdocs.yml на следующее (здесь уже подключены навигация и расширения для блоков кода, Admonition, таблиц и иконок):
+yaml
+site_name: Практическая работа №10 — TaskManager API
+site_description: Документация к веб-сервису управления задачами
+
+theme:
+  name: material
+  language: ru
+  features:
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - tables
+  - attr_list
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+nav:
+  - Главная: index.md
+  - Введение: introduction.md
+  - Быстрый старт: getting-started.md
+  - Справочник API: api-reference.md
+Используйте код с осторожностью.
+
+3. Наполнение страниц в папке docs/ (п. 5.4.5, 5.5.2 – 5.5.4)
+
+Создайте в папке docs нужные файлы со следующим содержимым (используются блоки кода, Admonition, аннотации, таблицы и иконки).
+Файл docs/index.md (п. 5.4.5):
+markdown
+# Практическая работа №10 :material-file-document-check:
+
+**Оформление документации на программные средства с использованием инструментальных средств**
+
+* **Выполнил:** Иванов Иван Иванович *(замените на ваши ФИО)*
+* **Группа:** ИСП-41 *(укажите вашу группу)*
+
+!!! info "О проекте"
+    Данный сайт содержит техническую документацию для **TaskManager API**, разработанного на платформе ASP.NET Core с применением стандарта OpenAPI и интерфейса Scalar.
+Используйте код с осторожностью.
+Файл docs/introduction.md (п. 5.5.2):
+markdown
+# Описание проекта :material-information-outline:
+
+**TaskManager API** — это RESTful веб-сервис, предназначенный для учета и планирования задач.
+
+## Основные возможности
+
+* :material-plus-circle: Добавление новых задач с указанием дедлайна.
+* :material-format-list-bulleted: Просмотр всего списка задач и получение деталей по ID.
+* :material-calendar-search: Фильтрация задач по диапазону дат выполнения.
+* :material-heart-pulse: Мониторинг состояния сервера через эндпоинт `/health`.
+
+## Модель данных `TodoItem`
+
+| Поле | Тип данных | Обязательное | Описание |
+| :--- | :--- | :---: | :--- |
+| `id` | `integer` | Нет (авто) | Уникальный идентификатор задачи |
+| `title` | `string` | **Да** | Название задачи |
+| `description` | `string` | Нет | Подробное описание |
+| `dueDate` | `datetime` | **Да** | Крайний срок выполнения |
+| `status` | `enum` | Нет | Статус (`New`, `InProgress`, `Completed`) |
+Используйте код с осторожностью.
+Файл docs/getting-started.md (п. 5.5.3):
+markdown
+# Быстрый старт :material-rocket-launch:
+
+Следуйте инструкции ниже, чтобы развернуть проект локально.
+
+## Требования
+
+* .NET SDK 9.0 или выше
+* Python 3.10+ (для сборки документации)
+
+## Запуск API
+
+1. Клонируйте репозиторий и перейдите в папку проекта.
+2. Запустите сервер командой:
+
+```bash
+dotnet run
+```
+
+!!! tip "Доступ к Scalar"
+    После запуска интерактивная документация OpenAPI будет доступна по адресу `http://localhost:5000/scalar/v1` (номер порта может отличаться, смотрите вывод консоли).
+Используйте код с осторожностью.
+Файл docs/api-reference.md (п. 5.5.4):
+markdown
+# Справочник API :material-api:
+
+Ниже приведено описание доступных эндпоинтов сервиса.
+
+## Список методов
+
+| Метод | Эндпоинт | Описание | Коды ответов |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Проверка работоспособности API | `200 OK` |
+| `GET` | `/api/tasks` | Получить все задачи | `200 OK` |
+| `GET` | `/api/tasks/{id}` | Получить задачу по ID | `200 OK`, `404 Not Found` |
+| `GET` | `/api/tasks/search` | Поиск задач по датам | `200 OK`, `400 Bad Request` |
+| `POST` | `/api/tasks` | Создать новую задачу | `201 Created`, `400 Bad Request` |
+| `DELETE` | `/api/tasks/{id}` | Удалить задачу | `200 OK`, `404 Not Found` |
+
+## Примеры использования
+
+### Создание задачи (`POST /api/tasks`)
+
+Пример тела запроса:
+
+```json
+{
+  "title": "Сдать практическую работу №10", // (1)!
+  "description": "Показать работу Scalar и MkDocs преподавателю",
+  "dueDate": "2026-12-15T12:00:00",
+  "status": 0
+}
+```
+
+1. Обязательное поле. Если оставить пустым, сервер вернет ошибку `400 Bad Request`.
+
+!!! warning "Поиск по датам"
+    При запросе `GET /api/tasks/search?startDate=2026-12-01&endDate=2026-12-31` убедитесь, что `startDate` не превышает `endDate`, иначе вернется статус `400 Bad Request`.
+Используйте код с осторожностью.
+
+4. Запуск и проверка (п. 5.4.6 – 5.4.7)
+
+В терминале (с активированным .venv) запустите локальный сервер документации:
+powershell
+mkdocs serve
+Используйте код с осторожностью.
+Откройте в браузере http://localhost:8000 (или http://127.0.0.1:8000) и проверьте, что все страницы, таблицы, иконки и блоки предупреждений отображаются корректно.
+Нужна ли помощь с оформлением отчёта по практической работе (контрольные вопросы, выводы, описание хода работы) или возникли ошибки при запуске Scalar / MkDocs?
